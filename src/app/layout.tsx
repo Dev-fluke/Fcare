@@ -12,6 +12,11 @@ export const metadata: Metadata = {
   title: "Fcare | คู่มือดูแลรถของฉัน",
   description:
     "เว็บแอปบันทึกเลขไมล์ ติดตามรอบซ่อมบำรุง และประวัติการซ่อมที่อู่สำหรับรถยนต์และมอเตอร์ไซค์",
+  appleWebApp: {
+    capable: true,
+    title: "Fcare",
+    statusBarStyle: "default",
+  },
 };
 
 export const viewport: Viewport = {
