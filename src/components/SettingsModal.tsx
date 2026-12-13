@@ -1,8 +1,7 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { Bike, Car, Database, HardDrive, Trash2, X } from "lucide-react";
-import { repository } from "@/lib/repository";
+import { Bike, Car, Trash2, X } from "lucide-react";
 import type { UpdateVehicleInput, Vehicle, VehicleType } from "@/types/vehicle";
 
 interface SettingsModalProps {
@@ -190,30 +189,8 @@ export function SettingsModal({
           </button>
         </form>
 
-        {/* สถานะฐานข้อมูล */}
-        <div className="mt-5 rounded-2xl border border-slate-200 bg-slate-50 p-3.5 text-xs">
-          <div className="flex items-center gap-2 font-bold text-slate-800">
-            {repository.mode === "supabase" ? (
-              <>
-                <Database className="h-4 w-4 text-emerald-600" />
-                <span>เชื่อมต่อฐานข้อมูล Supabase แล้ว</span>
-              </>
-            ) : (
-              <>
-                <HardDrive className="h-4 w-4 text-amber-600" />
-                <span>โหมดทดสอบในเบราว์เซอร์ (LocalStorage)</span>
-              </>
-            )}
-          </div>
-          <p className="mt-1 text-slate-500">
-            {repository.mode === "supabase"
-              ? "ข้อมูลรถ รายการซ่อม และรูปภาพทั้งหมดถูกบันทึกไว้บน Supabase เรียบร้อยแล้ว"
-              : "ยังไม่ได้ตั้งค่า NEXT_PUBLIC_SUPABASE_URL ใน .env.local ข้อมูลจึงถูกเก็บชั่วคราวในเบราว์เซอร์นี้ เมื่อตั้งค่า Supabase แล้วจะเชื่อมต่อให้อัตโนมัติ"}
-          </p>
-        </div>
-
         {/* ปุ่มลบรถ */}
-        <div className="mt-4 border-t border-slate-100 pt-4">
+        <div className="mt-5 border-t border-slate-100 pt-4">
           <button
             type="button"
             onClick={handleDelete}

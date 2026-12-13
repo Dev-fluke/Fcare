@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Bike, Database, HardDrive, Loader2, Plus } from "lucide-react";
+import { Bike, Loader2, Plus } from "lucide-react";
 import { MaintenanceList } from "@/components/MaintenanceList";
 import { MaintenanceModal } from "@/components/MaintenanceModal";
 import { MileageUpdateModal } from "@/components/MileageUpdateModal";
@@ -483,23 +483,6 @@ export function VehicleManualApp() {
             />
           </>
         )}
-
-        {/* แถบสถานะโหมดฐานข้อมูลด้านล่าง */}
-        <footer className="pt-4 text-center">
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-orange-200/70 bg-white px-3 py-1 text-[11px] font-medium text-slate-500">
-            {repository.mode === "supabase" ? (
-              <>
-                <Database className="h-3.5 w-3.5 text-emerald-600" />
-                เชื่อมต่อ Supabase แล้ว
-              </>
-            ) : (
-              <>
-                <HardDrive className="h-3.5 w-3.5 text-amber-500" />
-                โหมดทดสอบในเบราว์เซอร์ (พร้อมสลับเป็น Supabase เมื่อใส่ .env.local)
-              </>
-            )}
-          </span>
-        </footer>
       </main>
 
       {/* Toast แจ้งเตือนสั้นๆ */}
