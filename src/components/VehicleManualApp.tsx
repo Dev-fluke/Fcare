@@ -508,14 +508,15 @@ export function VehicleManualApp() {
       )}
 
       {/* Modals */}
-      <VehicleDrawerModal
-        isOpen={isVehiclesOpen}
-        vehicles={vehicles}
-        activeVehicleId={activeVehicleId}
-        onClose={() => setIsVehiclesOpen(false)}
-        onSelectVehicle={handleSelectVehicle}
-        onCreateVehicle={handleCreateVehicle}
-      />
+      {isVehiclesOpen && (
+        <VehicleDrawerModal
+          vehicles={vehicles}
+          activeVehicleId={activeVehicleId}
+          onClose={() => setIsVehiclesOpen(false)}
+          onSelectVehicle={handleSelectVehicle}
+          onCreateVehicle={handleCreateVehicle}
+        />
+      )}
 
       {activeVehicle && isMaintenanceOpen && (
         <MaintenanceModal

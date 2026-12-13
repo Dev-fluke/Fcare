@@ -6,7 +6,6 @@ import { formatNumber } from "@/lib/format";
 import type { CreateVehicleInput, Vehicle, VehicleType } from "@/types/vehicle";
 
 interface VehicleDrawerModalProps {
-  isOpen: boolean;
   vehicles: Vehicle[];
   activeVehicleId: string | null;
   onClose: () => void;
@@ -15,14 +14,13 @@ interface VehicleDrawerModalProps {
 }
 
 export function VehicleDrawerModal({
-  isOpen,
   vehicles,
   activeVehicleId,
   onClose,
   onSelectVehicle,
   onCreateVehicle,
 }: VehicleDrawerModalProps) {
-  const [showAddForm, setShowAddForm] = useState(vehicles.length === 0);
+  const [showAddForm, setShowAddForm] = useState(false);
   const [vehicleType, setVehicleType] = useState<VehicleType>("motorcycle");
   const [name, setName] = useState("");
   const [year, setYear] = useState("");
@@ -30,8 +28,6 @@ export function VehicleDrawerModal({
   const [seedDefaults, setSeedDefaults] = useState(true);
   const [photoFile, setPhotoFile] = useState<File | null>(null);
   const [submitting, setSubmitting] = useState(false);
-
-  if (!isOpen) return null;
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -158,15 +154,13 @@ export function VehicleDrawerModal({
           >
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold text-slate-900">เพิ่มรถคันใหม่</h3>
-              {vehicles.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setShowAddForm(false)}
-                  className="text-xs font-medium text-slate-500 hover:text-slate-700"
-                >
-                  ยกเลิก
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => setShowAddForm(false)}
+                className="text-xs font-medium text-slate-500 hover:text-slate-700"
+              >
+                ซ่อนฟอร์ม
+              </button>
             </div>
 
             {/* เลือกประเภท: มอเตอร์ไซค์ / รถยนต์ */}
@@ -262,7 +256,7 @@ export function VehicleDrawerModal({
                 type="checkbox"
                 checked={seedDefaults}
                 onChange={(e) => setSeedDefaults(e.target.checked)}
-                className="h-4 w-4 rounded border-slate-300 text-blue-600"
+                className="h-4 w-4 rounded border-slate-300 accent-orange-500"
               />
               สร้างหมวดหมู่ซ่อมบำรุงพื้นฐานให้โดยอัตโนมัติ
             </label>
