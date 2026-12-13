@@ -1,0 +1,21 @@
+@import "tailwindcss";
+
+@theme inline {
+  --font-sans: var(--font-thai), "IBM Plex Sans Thai", ui-sans-serif, system-ui, sans-serif;
+}
+
+body {
+  background-color: #fffaf5;
+  color: #0f172a;
+}
+
+/* ลบลูกศรขึ้นลงในช่องกรอกตัวเลขเพื่อความสะอาดตาบนมือถือ */
+input[type="number"]::-webkit-outer-spin-button,
+input[type="number"]::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+input[type="number"] {
+  -moz-appearance: textfield;
+}
