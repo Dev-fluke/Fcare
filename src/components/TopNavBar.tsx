@@ -53,15 +53,16 @@ export function TopNavBar({
             <span className="truncate">อัปเดตไมล์รถ</span>
           </button>
 
-          {/* 3. ปุ่มซ่อมบำรุง */}
+          {/* 3. ปุ่มซ่อมบำรุง (ไอคอนประแจ) */}
           <button
             type="button"
             onClick={onOpenMaintenance}
             disabled={!activeVehicle}
-            className="relative flex h-11 shrink-0 items-center gap-1.5 rounded-xl border border-orange-300 bg-white px-3 text-sm font-semibold text-orange-600 transition hover:border-orange-400 hover:bg-orange-50 active:scale-[0.98] disabled:opacity-50"
+            title="ซ่อมบำรุง"
+            aria-label="ซ่อมบำรุง"
+            className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-orange-300 bg-white text-orange-600 transition hover:border-orange-400 hover:bg-orange-50 active:scale-[0.98] disabled:opacity-50"
           >
-            <Wrench className="h-4 w-4" />
-            <span>ซ่อมบำรุง</span>
+            <Wrench className="h-5 w-5" />
             {overdueCount > 0 && (
               <span className="absolute -right-1.5 -top-1.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-rose-500 px-1 text-[11px] font-bold text-white shadow">
                 {overdueCount}
