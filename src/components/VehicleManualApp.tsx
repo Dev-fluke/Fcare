@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Bike, Database, HardDrive, Loader2, Plus } from "lucide-react";
 import { MaintenanceList } from "@/components/MaintenanceList";
 import { MaintenanceModal } from "@/components/MaintenanceModal";
+import { MileageUpdateModal } from "@/components/MileageUpdateModal";
 import { SettingsModal } from "@/components/SettingsModal";
 import { TopNavBar } from "@/components/TopNavBar";
 import { VehicleDrawerModal } from "@/components/VehicleDrawerModal";
@@ -38,6 +39,7 @@ export function VehicleManualApp() {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   const [isVehiclesOpen, setIsVehiclesOpen] = useState(false);
+  const [isMileageModalOpen, setIsMileageModalOpen] = useState(false);
   const [isMaintenanceOpen, setIsMaintenanceOpen] = useState(false);
   const [maintenanceInitialTab, setMaintenanceInitialTab] = useState<
     "categories" | "garage"
@@ -424,7 +426,7 @@ export function VehicleManualApp() {
         vehicleCount={vehicles.length}
         overdueCount={overdueCount}
         onOpenVehicles={() => setIsVehiclesOpen(true)}
-        onSaveMileage={handleSaveMileage}
+        onOpenMileageModal={() => setIsMileageModalOpen(true)}
         onOpenMaintenance={() => openMaintenanceModal("categories")}
         onOpenSettings={() => setIsSettingsOpen(true)}
       />
@@ -515,6 +517,15 @@ export function VehicleManualApp() {
           onClose={() => setIsVehiclesOpen(false)}
           onSelectVehicle={handleSelectVehicle}
           onCreateVehicle={handleCreateVehicle}
+        />
+      )}
+
+      {activeVehicle && isMileageModalOpen && (
+        <MileageUpdateModal
+          key={`${activeVehicle.id}-${activeVehicle.current_mileage}`}
+          vehicle={activeVehicle}
+          onClose={() => setIsMileageModalOpen(false)}
+          onSaveMileage={handleSaveMileage}
         />
       )}
 
