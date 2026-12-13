@@ -1,7 +1,9 @@
+import { addMonthsToIsoDate } from "@/lib/format";
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
 import {
   DEFAULT_CATEGORIES_BY_TYPE,
   type CreateCategoryInput,
+  type CreateDocumentInput,
   type CreateGarageRepairInput,
   type CreateVehicleInput,
   type GarageRepair,
@@ -9,9 +11,11 @@ import {
   type MaintenanceLog,
   type RecordCategoryServiceInput,
   type UpdateCategoryInput,
+  type UpdateDocumentInput,
   type UpdateGarageRepairInput,
   type UpdateVehicleInput,
   type Vehicle,
+  type VehicleDocument,
 } from "@/types/vehicle";
 
 interface LocalStore {
@@ -19,6 +23,7 @@ interface LocalStore {
   categories: MaintenanceCategory[];
   logs: MaintenanceLog[];
   repairs: GarageRepair[];
+  documents: VehicleDocument[];
 }
 
 const STORAGE_KEY = "vehicle-manual-local-db-v1";
@@ -28,6 +33,43 @@ function createId(): string {
     return crypto.randomUUID();
   }
   return `id-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function normalizeVehicle(v: Partial<Vehicle> & { id: string; name: string }): Vehicle {
+  return {
+    id: v.id,
+    name: v.name,
+    vehicle_type: v.vehicle_type ?? "motorcycle",
+    year: v.year ?? null,
+    current_mileage: v.current_mileage ?? 0,
+    image_url: v.image_url ?? null,
+    alert_before_km: v.alert_before_km ?? 300,
+    specs: v.specs ?? {},
+    created_at: v.created_at ?? new Date().toISOString(),
+    updated_at: v.updated_at ?? new Date().toISOString(),
+  };
+}
+
+function normalizeCategory(
+  c: Partial<MaintenanceCategory> & { id: string; vehicle_id: string; name: string }
+): MaintenanceCategory {
+  const intervalMonths = c.interval_months ?? null;
+  const nextDueDate =
+    c.next_due_date ??
+    addMonthsToIsoDate(c.last_done_date, intervalMonths);
+  return {
+    id: c.id,
+    vehicle_id: c.vehicle_id,
+    name: c.name,
+    interval_km: c.interval_km ?? 1000,
+    interval_months: intervalMonths,
+    last_done_date: c.last_done_date ?? null,
+    last_done_mileage: c.last_done_mileage ?? null,
+    next_due_mileage: c.next_due_mileage ?? null,
+    next_due_date: nextDueDate,
+    created_at: c.created_at ?? new Date().toISOString(),
+    updated_at: c.updated_at ?? new Date().toISOString(),
+  };
 }
 
 function createInitialDemoStore(): LocalStore {
@@ -47,6 +89,12 @@ function createInitialDemoStore(): LocalStore {
         current_mileage: 40350,
         image_url: null,
         alert_before_km: 300,
+        specs: {
+          tire_pressure_front: "29 PSI",
+          tire_pressure_rear: "33 PSI",
+          engine_oil: "10W-40 (1.0 ลิตร)",
+          spark_plug: "NGK CR8E",
+        },
         created_at: now,
         updated_at: now,
       },
@@ -57,9 +105,11 @@ function createInitialDemoStore(): LocalStore {
         vehicle_id: cbrId,
         name: "ถ่ายน้ำมันเครื่อง",
         interval_km: 1500,
+        interval_months: 6,
         last_done_date: "2026-01-10",
         last_done_mileage: 40000,
         next_due_mileage: 41500,
+        next_due_date: "2026-07-10",
         created_at: now,
         updated_at: now,
       },
@@ -68,9 +118,11 @@ function createInitialDemoStore(): LocalStore {
         vehicle_id: cbrId,
         name: "ทำความสะอาด/ตั้งโซ่",
         interval_km: 1000,
+        interval_months: null,
         last_done_date: "2026-01-05",
         last_done_mileage: 39600,
         next_due_mileage: 40600,
+        next_due_date: null,
         created_at: now,
         updated_at: now,
       },
@@ -79,9 +131,11 @@ function createInitialDemoStore(): LocalStore {
         vehicle_id: cbrId,
         name: "ตรวจเช็คผ้าเบรก",
         interval_km: 5000,
+        interval_months: 12,
         last_done_date: "2025-11-20",
         last_done_mileage: 37000,
         next_due_mileage: 42000,
+        next_due_date: "2026-11-20",
         created_at: now,
         updated_at: now,
       },
@@ -96,10 +150,12 @@ function createInitialDemoStore(): LocalStore {
         mileage: 40000,
         cost: 280,
         note: "สังเคราะห์แท้ 10W-40",
+        receipt_url: null,
         created_at: now,
       },
     ],
     repairs: [],
+    documents: [],
   };
 }
 
@@ -116,14 +172,20 @@ function readLocalStore(): LocalStore {
     }
     const parsed = JSON.parse(raw) as Partial<LocalStore>;
     return {
-      vehicles: parsed.vehicles ?? [],
-      categories: parsed.categories ?? [],
-      logs: parsed.logs ?? [],
-      repairs: parsed.repairs ?? [],
+      vehicles: (parsed.vehicles ?? []).map(normalizeVehicle),
+      categories: (parsed.categories ?? []).map(normalizeCategory),
+      logs: (parsed.logs ?? []).map((l) => ({
+        ...l,
+        receipt_url: l.receipt_url ?? null,
+      })),
+      repairs: (parsed.repairs ?? []).map((r) => ({
+        ...r,
+        receipt_url: r.receipt_url ?? null,
+      })),
+      documents: parsed.documents ?? [],
     };
   } catch {
-    const seeded = createInitialDemoStore();
-    return seeded;
+    return createInitialDemoStore();
   }
 }
 
@@ -132,13 +194,12 @@ function writeLocalStore(store: LocalStore): void {
   window.localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
 }
 
-async function compressImageToDataUrl(file: File): Promise<string> {
+async function compressImageToDataUrl(file: File, maxSide = 720): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => {
       const img = new Image();
       img.onload = () => {
-        const maxSide = 480;
         const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
         const canvas = document.createElement("canvas");
         canvas.width = Math.round(img.width * scale);
@@ -149,7 +210,7 @@ async function compressImageToDataUrl(file: File): Promise<string> {
           return;
         }
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        resolve(canvas.toDataURL("image/jpeg", 0.82));
+        resolve(canvas.toDataURL("image/jpeg", 0.8));
       };
       img.onerror = () => reject(new Error("ไม่สามารถอ่านไฟล์รูปภาพได้"));
       img.src = String(reader.result);
@@ -159,31 +220,45 @@ async function compressImageToDataUrl(file: File): Promise<string> {
   });
 }
 
+async function uploadToBucket(
+  file: File,
+  folderPath: string,
+  maxLocalSide = 720
+): Promise<string> {
+  const supabase = getSupabaseClient();
+  if (!supabase) {
+    return compressImageToDataUrl(file, maxLocalSide);
+  }
+
+  const ext = file.name.split(".").pop()?.toLowerCase() || "jpg";
+  const filePath = `${folderPath}/${Date.now()}-${Math.random()
+    .toString(36)
+    .slice(2, 7)}.${ext}`;
+
+  const { error } = await supabase.storage
+    .from("vehicle-images")
+    .upload(filePath, file, { upsert: true });
+
+  if (error) {
+    throw new Error(`อัปโหลดรูปภาพไม่สำเร็จ: ${error.message}`);
+  }
+
+  const { data } = supabase.storage
+    .from("vehicle-images")
+    .getPublicUrl(filePath);
+
+  return data.publicUrl;
+}
+
 export const repository = {
   mode: isSupabaseConfigured ? ("supabase" as const) : ("local" as const),
 
   async uploadVehicleImage(file: File, vehicleId: string): Promise<string> {
-    const supabase = getSupabaseClient();
-    if (!supabase) {
-      return compressImageToDataUrl(file);
-    }
+    return uploadToBucket(file, vehicleId, 480);
+  },
 
-    const ext = file.name.split(".").pop()?.toLowerCase() || "jpg";
-    const filePath = `${vehicleId}/${Date.now()}.${ext}`;
-
-    const { error } = await supabase.storage
-      .from("vehicle-images")
-      .upload(filePath, file, { upsert: true });
-
-    if (error) {
-      throw new Error(`อัปโหลดรูปภาพไม่สำเร็จ: ${error.message}`);
-    }
-
-    const { data } = supabase.storage
-      .from("vehicle-images")
-      .getPublicUrl(filePath);
-
-    return data.publicUrl;
+  async uploadReceiptImage(file: File, vehicleId: string): Promise<string> {
+    return uploadToBucket(file, `receipts/${vehicleId}`, 960);
   },
 
   // -------------------- VEHICLES --------------------
@@ -200,7 +275,7 @@ export const repository = {
       .order("created_at", { ascending: true });
 
     if (error) throw new Error(error.message);
-    return (data ?? []) as Vehicle[];
+    return ((data ?? []) as Vehicle[]).map(normalizeVehicle);
   },
 
   async createVehicle(input: CreateVehicleInput): Promise<Vehicle> {
@@ -217,6 +292,7 @@ export const repository = {
         current_mileage: Math.max(0, Math.round(input.current_mileage || 0)),
         image_url: input.image_url ?? null,
         alert_before_km: input.alert_before_km ?? 300,
+        specs: input.specs ?? {},
         created_at: now,
         updated_at: now,
       };
@@ -230,9 +306,11 @@ export const repository = {
             vehicle_id: vehicle.id,
             name: item.name,
             interval_km: item.interval_km,
+            interval_months: item.interval_months ?? null,
             last_done_date: null,
             last_done_mileage: null,
             next_due_mileage: null,
+            next_due_date: null,
             created_at: now,
             updated_at: now,
           });
@@ -252,12 +330,13 @@ export const repository = {
         current_mileage: Math.max(0, Math.round(input.current_mileage || 0)),
         image_url: input.image_url ?? null,
         alert_before_km: input.alert_before_km ?? 300,
+        specs: input.specs ?? {},
       })
       .select("*")
       .single();
 
     if (error) throw new Error(error.message);
-    const vehicle = data as Vehicle;
+    const vehicle = normalizeVehicle(data as Vehicle);
 
     if (input.seed_defaults) {
       const templates = DEFAULT_CATEGORIES_BY_TYPE[input.vehicle_type];
@@ -265,6 +344,7 @@ export const repository = {
         vehicle_id: vehicle.id,
         name: item.name,
         interval_km: item.interval_km,
+        interval_months: item.interval_months ?? null,
       }));
       const { error: catError } = await supabase
         .from("maintenance_categories")
@@ -287,6 +367,7 @@ export const repository = {
         ...store.vehicles[idx],
         ...input,
         name: input.name !== undefined ? input.name.trim() : store.vehicles[idx].name,
+        specs: input.specs !== undefined ? input.specs : store.vehicles[idx].specs,
         updated_at: now,
       };
       store.vehicles[idx] = updated;
@@ -303,6 +384,7 @@ export const repository = {
     if (input.image_url !== undefined) payload.image_url = input.image_url;
     if (input.alert_before_km !== undefined)
       payload.alert_before_km = Math.max(0, Math.round(input.alert_before_km));
+    if (input.specs !== undefined) payload.specs = input.specs;
 
     const { data, error } = await supabase
       .from("vehicles")
@@ -312,7 +394,7 @@ export const repository = {
       .single();
 
     if (error) throw new Error(error.message);
-    return data as Vehicle;
+    return normalizeVehicle(data as Vehicle);
   },
 
   async deleteVehicle(id: string): Promise<void> {
@@ -323,6 +405,7 @@ export const repository = {
       store.categories = store.categories.filter((c) => c.vehicle_id !== id);
       store.logs = store.logs.filter((l) => l.vehicle_id !== id);
       store.repairs = store.repairs.filter((r) => r.vehicle_id !== id);
+      store.documents = store.documents.filter((d) => d.vehicle_id !== id);
       writeLocalStore(store);
       return;
     }
@@ -348,17 +431,23 @@ export const repository = {
       .order("created_at", { ascending: true });
 
     if (error) throw new Error(error.message);
-    return (data ?? []) as MaintenanceCategory[];
+    return ((data ?? []) as MaintenanceCategory[]).map(normalizeCategory);
   },
 
   async createCategory(input: CreateCategoryInput): Promise<MaintenanceCategory> {
     const now = new Date().toISOString();
     const intervalKm = Math.max(1, Math.round(input.interval_km));
+    const intervalMonths =
+      input.interval_months && input.interval_months > 0
+        ? Math.round(input.interval_months)
+        : null;
     const lastMileage =
       input.last_done_mileage !== undefined && input.last_done_mileage !== null
         ? Math.max(0, Math.round(input.last_done_mileage))
         : null;
     const nextDue = lastMileage !== null ? lastMileage + intervalKm : null;
+    const lastDate = input.last_done_date ?? null;
+    const nextDueDate = addMonthsToIsoDate(lastDate, intervalMonths);
 
     const supabase = getSupabaseClient();
     if (!supabase) {
@@ -368,9 +457,11 @@ export const repository = {
         vehicle_id: input.vehicle_id,
         name: input.name.trim(),
         interval_km: intervalKm,
-        last_done_date: input.last_done_date ?? null,
+        interval_months: intervalMonths,
+        last_done_date: lastDate,
         last_done_mileage: lastMileage,
         next_due_mileage: nextDue,
+        next_due_date: nextDueDate,
         created_at: now,
         updated_at: now,
       };
@@ -385,15 +476,17 @@ export const repository = {
         vehicle_id: input.vehicle_id,
         name: input.name.trim(),
         interval_km: intervalKm,
-        last_done_date: input.last_done_date ?? null,
+        interval_months: intervalMonths,
+        last_done_date: lastDate,
         last_done_mileage: lastMileage,
         next_due_mileage: nextDue,
+        next_due_date: nextDueDate,
       })
       .select("*")
       .single();
 
     if (error) throw new Error(error.message);
-    return data as MaintenanceCategory;
+    return normalizeCategory(data as MaintenanceCategory);
   },
 
   async updateCategory(
@@ -412,27 +505,40 @@ export const repository = {
         input.interval_km !== undefined
           ? Math.max(1, Math.round(input.interval_km))
           : current.interval_km;
+      const intervalMonths =
+        input.interval_months !== undefined
+          ? input.interval_months && input.interval_months > 0
+            ? Math.round(input.interval_months)
+            : null
+          : current.interval_months;
       const lastDoneMileage =
         input.last_done_mileage !== undefined
           ? input.last_done_mileage
           : current.last_done_mileage;
+      const lastDoneDate =
+        input.last_done_date !== undefined
+          ? input.last_done_date
+          : current.last_done_date;
       const nextDueMileage =
         input.next_due_mileage !== undefined
           ? input.next_due_mileage
           : lastDoneMileage !== null
             ? lastDoneMileage + intervalKm
             : null;
+      const nextDueDate =
+        input.next_due_date !== undefined
+          ? input.next_due_date
+          : addMonthsToIsoDate(lastDoneDate, intervalMonths);
 
       const updated: MaintenanceCategory = {
         ...current,
         name: input.name !== undefined ? input.name.trim() : current.name,
         interval_km: intervalKm,
-        last_done_date:
-          input.last_done_date !== undefined
-            ? input.last_done_date
-            : current.last_done_date,
+        interval_months: intervalMonths,
+        last_done_date: lastDoneDate,
         last_done_mileage: lastDoneMileage,
         next_due_mileage: nextDueMileage,
+        next_due_date: nextDueDate,
         updated_at: now,
       };
       store.categories[idx] = updated;
@@ -444,12 +550,19 @@ export const repository = {
     if (input.name !== undefined) payload.name = input.name.trim();
     if (input.interval_km !== undefined)
       payload.interval_km = Math.max(1, Math.round(input.interval_km));
+    if (input.interval_months !== undefined)
+      payload.interval_months =
+        input.interval_months && input.interval_months > 0
+          ? Math.round(input.interval_months)
+          : null;
     if (input.last_done_date !== undefined)
       payload.last_done_date = input.last_done_date;
     if (input.last_done_mileage !== undefined)
       payload.last_done_mileage = input.last_done_mileage;
     if (input.next_due_mileage !== undefined)
       payload.next_due_mileage = input.next_due_mileage;
+    if (input.next_due_date !== undefined)
+      payload.next_due_date = input.next_due_date;
 
     const { data, error } = await supabase
       .from("maintenance_categories")
@@ -459,7 +572,7 @@ export const repository = {
       .single();
 
     if (error) throw new Error(error.message);
-    return data as MaintenanceCategory;
+    return normalizeCategory(data as MaintenanceCategory);
   },
 
   async deleteCategory(id: string): Promise<void> {
@@ -483,7 +596,20 @@ export const repository = {
   ): Promise<{ category: MaintenanceCategory; log: MaintenanceLog }> {
     const mileage = Math.max(0, Math.round(input.mileage));
     const nextDueMileage = mileage + input.category.interval_km;
+    const nextDueDate = addMonthsToIsoDate(
+      input.service_date,
+      input.category.interval_months
+    );
     const now = new Date().toISOString();
+
+    let receiptUrl = input.receipt_url ?? null;
+    if (input.receipt_file) {
+      receiptUrl = await this.uploadReceiptImage(
+        input.receipt_file,
+        input.category.vehicle_id
+      );
+    }
+
     const supabase = getSupabaseClient();
 
     if (!supabase) {
@@ -498,6 +624,7 @@ export const repository = {
         last_done_date: input.service_date,
         last_done_mileage: mileage,
         next_due_mileage: nextDueMileage,
+        next_due_date: nextDueDate,
         updated_at: now,
       };
       store.categories[catIdx] = updatedCat;
@@ -511,6 +638,7 @@ export const repository = {
         mileage,
         cost: input.cost ?? null,
         note: input.note?.trim() || null,
+        receipt_url: receiptUrl,
         created_at: now,
       };
       store.logs.unshift(log);
@@ -536,6 +664,7 @@ export const repository = {
         last_done_date: input.service_date,
         last_done_mileage: mileage,
         next_due_mileage: nextDueMileage,
+        next_due_date: nextDueDate,
       })
       .eq("id", input.category.id)
       .select("*")
@@ -553,13 +682,13 @@ export const repository = {
         mileage,
         cost: input.cost ?? null,
         note: input.note?.trim() || null,
+        receipt_url: receiptUrl,
       })
       .select("*")
       .single();
 
     if (logError) throw new Error(logError.message);
 
-    // อัปเดตเลขไมล์รถหากเลขไมล์ที่บันทึกมากกว่าปัจจุบัน
     const { data: vehicleData } = await supabase
       .from("vehicles")
       .select("current_mileage")
@@ -574,7 +703,7 @@ export const repository = {
     }
 
     return {
-      category: catData as MaintenanceCategory,
+      category: normalizeCategory(catData as MaintenanceCategory),
       log: logData as MaintenanceLog,
     };
   },
@@ -649,6 +778,14 @@ export const repository = {
     const recheckDueMileage = recheckInKm !== null ? mileage + recheckInKm : null;
     const cost = Math.max(0, Number(input.cost) || 0);
 
+    let receiptUrl = input.receipt_url ?? null;
+    if (input.receipt_file) {
+      receiptUrl = await this.uploadReceiptImage(
+        input.receipt_file,
+        input.vehicle_id
+      );
+    }
+
     const supabase = getSupabaseClient();
     if (!supabase) {
       const store = readLocalStore();
@@ -663,6 +800,7 @@ export const repository = {
         recheck_in_km: recheckInKm,
         recheck_due_mileage: recheckDueMileage,
         recheck_done: false,
+        receipt_url: receiptUrl,
         created_at: now,
         updated_at: now,
       };
@@ -693,6 +831,7 @@ export const repository = {
         recheck_in_km: recheckInKm,
         recheck_due_mileage: recheckDueMileage,
         recheck_done: false,
+        receipt_url: receiptUrl,
       })
       .select("*")
       .single();
@@ -717,9 +856,18 @@ export const repository = {
 
   async updateGarageRepair(
     id: string,
-    input: UpdateGarageRepairInput
+    input: UpdateGarageRepairInput,
+    vehicleIdForUpload?: string
   ): Promise<GarageRepair> {
     const now = new Date().toISOString();
+    let uploadedReceiptUrl = input.receipt_url;
+    if (input.receipt_file && vehicleIdForUpload) {
+      uploadedReceiptUrl = await this.uploadReceiptImage(
+        input.receipt_file,
+        vehicleIdForUpload
+      );
+    }
+
     const supabase = getSupabaseClient();
 
     if (!supabase) {
@@ -762,6 +910,10 @@ export const repository = {
           input.recheck_done !== undefined
             ? input.recheck_done
             : current.recheck_done,
+        receipt_url:
+          uploadedReceiptUrl !== undefined
+            ? uploadedReceiptUrl
+            : current.receipt_url,
         updated_at: now,
       };
       store.repairs[idx] = updated;
@@ -782,6 +934,8 @@ export const repository = {
       payload.cost = Math.max(0, Number(input.cost) || 0);
     if (input.recheck_done !== undefined)
       payload.recheck_done = input.recheck_done;
+    if (uploadedReceiptUrl !== undefined)
+      payload.receipt_url = uploadedReceiptUrl;
 
     if (input.recheck_in_km !== undefined || input.mileage !== undefined) {
       const { data: existing, error: fetchError } = await supabase
@@ -829,6 +983,172 @@ export const repository = {
 
     const { error } = await supabase
       .from("garage_repairs")
+      .delete()
+      .eq("id", id);
+    if (error) throw new Error(error.message);
+  },
+
+  // -------------------- VEHICLE DOCUMENTS (ภาษี/พ.ร.บ./ประกัน/ตรอ.) --------------------
+
+  async listDocuments(vehicleId: string): Promise<VehicleDocument[]> {
+    const supabase = getSupabaseClient();
+    if (!supabase) {
+      return readLocalStore()
+        .documents.filter((d) => d.vehicle_id === vehicleId)
+        .sort((a, b) => a.expiry_date.localeCompare(b.expiry_date));
+    }
+
+    const { data, error } = await supabase
+      .from("vehicle_documents")
+      .select("*")
+      .eq("vehicle_id", vehicleId)
+      .order("expiry_date", { ascending: true });
+
+    if (error) throw new Error(error.message);
+    return (data ?? []) as VehicleDocument[];
+  },
+
+  async createDocument(input: CreateDocumentInput): Promise<VehicleDocument> {
+    const now = new Date().toISOString();
+    let receiptUrl = input.receipt_url ?? null;
+    if (input.receipt_file) {
+      receiptUrl = await this.uploadReceiptImage(
+        input.receipt_file,
+        input.vehicle_id
+      );
+    }
+
+    const alertDays =
+      input.alert_before_days !== undefined
+        ? Math.max(0, Math.round(input.alert_before_days))
+        : 30;
+    const cost =
+      input.cost !== undefined && input.cost !== null
+        ? Math.max(0, Number(input.cost))
+        : null;
+
+    const supabase = getSupabaseClient();
+    if (!supabase) {
+      const store = readLocalStore();
+      const doc: VehicleDocument = {
+        id: createId(),
+        vehicle_id: input.vehicle_id,
+        doc_type: input.doc_type,
+        title: input.title.trim(),
+        expiry_date: input.expiry_date,
+        alert_before_days: alertDays,
+        cost,
+        note: input.note?.trim() || null,
+        receipt_url: receiptUrl,
+        created_at: now,
+        updated_at: now,
+      };
+      store.documents.push(doc);
+      writeLocalStore(store);
+      return doc;
+    }
+
+    const { data, error } = await supabase
+      .from("vehicle_documents")
+      .insert({
+        vehicle_id: input.vehicle_id,
+        doc_type: input.doc_type,
+        title: input.title.trim(),
+        expiry_date: input.expiry_date,
+        alert_before_days: alertDays,
+        cost,
+        note: input.note?.trim() || null,
+        receipt_url: receiptUrl,
+      })
+      .select("*")
+      .single();
+
+    if (error) throw new Error(error.message);
+    return data as VehicleDocument;
+  },
+
+  async updateDocument(
+    id: string,
+    input: UpdateDocumentInput,
+    vehicleIdForUpload?: string
+  ): Promise<VehicleDocument> {
+    const now = new Date().toISOString();
+    let uploadedReceiptUrl = input.receipt_url;
+    if (input.receipt_file && vehicleIdForUpload) {
+      uploadedReceiptUrl = await this.uploadReceiptImage(
+        input.receipt_file,
+        vehicleIdForUpload
+      );
+    }
+
+    const supabase = getSupabaseClient();
+    if (!supabase) {
+      const store = readLocalStore();
+      const idx = store.documents.findIndex((d) => d.id === id);
+      if (idx === -1) throw new Error("ไม่พบเอกสารรถ");
+      const current = store.documents[idx];
+      const updated: VehicleDocument = {
+        ...current,
+        doc_type: input.doc_type ?? current.doc_type,
+        title: input.title !== undefined ? input.title.trim() : current.title,
+        expiry_date: input.expiry_date ?? current.expiry_date,
+        alert_before_days:
+          input.alert_before_days !== undefined
+            ? Math.max(0, Math.round(input.alert_before_days))
+            : current.alert_before_days,
+        cost:
+          input.cost !== undefined
+            ? input.cost !== null
+              ? Math.max(0, Number(input.cost))
+              : null
+            : current.cost,
+        note:
+          input.note !== undefined ? input.note?.trim() || null : current.note,
+        receipt_url:
+          uploadedReceiptUrl !== undefined
+            ? uploadedReceiptUrl
+            : current.receipt_url,
+        updated_at: now,
+      };
+      store.documents[idx] = updated;
+      writeLocalStore(store);
+      return updated;
+    }
+
+    const payload: Record<string, unknown> = {};
+    if (input.doc_type !== undefined) payload.doc_type = input.doc_type;
+    if (input.title !== undefined) payload.title = input.title.trim();
+    if (input.expiry_date !== undefined) payload.expiry_date = input.expiry_date;
+    if (input.alert_before_days !== undefined)
+      payload.alert_before_days = Math.max(0, Math.round(input.alert_before_days));
+    if (input.cost !== undefined)
+      payload.cost = input.cost !== null ? Math.max(0, Number(input.cost)) : null;
+    if (input.note !== undefined) payload.note = input.note?.trim() || null;
+    if (uploadedReceiptUrl !== undefined)
+      payload.receipt_url = uploadedReceiptUrl;
+
+    const { data, error } = await supabase
+      .from("vehicle_documents")
+      .update(payload)
+      .eq("id", id)
+      .select("*")
+      .single();
+
+    if (error) throw new Error(error.message);
+    return data as VehicleDocument;
+  },
+
+  async deleteDocument(id: string): Promise<void> {
+    const supabase = getSupabaseClient();
+    if (!supabase) {
+      const store = readLocalStore();
+      store.documents = store.documents.filter((d) => d.id !== id);
+      writeLocalStore(store);
+      return;
+    }
+
+    const { error } = await supabase
+      .from("vehicle_documents")
       .delete()
       .eq("id", id);
     if (error) throw new Error(error.message);

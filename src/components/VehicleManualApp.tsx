@@ -1,18 +1,37 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Bike, Loader2, Plus } from "lucide-react";
+import {
+  AlertTriangle,
+  BarChart3,
+  Bike,
+  ClipboardList,
+  FileText,
+  Loader2,
+  Plus,
+} from "lucide-react";
+import { DocumentsModal } from "@/components/DocumentsModal";
+import { ExpenseTimelineModal } from "@/components/ExpenseTimelineModal";
 import { MaintenanceList } from "@/components/MaintenanceList";
 import { MaintenanceModal } from "@/components/MaintenanceModal";
 import { MileageUpdateModal } from "@/components/MileageUpdateModal";
+import { ReceiptPreviewModal } from "@/components/ReceiptPreviewModal";
 import { SettingsModal } from "@/components/SettingsModal";
 import { TopNavBar } from "@/components/TopNavBar";
 import { VehicleDrawerModal } from "@/components/VehicleDrawerModal";
 import { VehicleProfileCard } from "@/components/VehicleProfileCard";
-import { getDueStatus } from "@/lib/format";
+import { VehicleSpecsModal } from "@/components/VehicleSpecsModal";
+import {
+  formatNumber,
+  formatThaiMediumDate,
+  getCombinedMaintenanceStatus,
+  getDateDueStatus,
+  getDueStatus,
+} from "@/lib/format";
 import { repository } from "@/lib/repository";
 import type {
   CreateCategoryInput,
+  CreateDocumentInput,
   CreateGarageRepairInput,
   CreateVehicleInput,
   GarageRepair,
@@ -20,9 +39,12 @@ import type {
   MaintenanceLog,
   RecordCategoryServiceInput,
   UpdateCategoryInput,
+  UpdateDocumentInput,
   UpdateGarageRepairInput,
   UpdateVehicleInput,
   Vehicle,
+  VehicleDocument,
+  VehicleSpecs,
 } from "@/types/vehicle";
 
 const LAST_VEHICLE_KEY = "vehicle-manual-active-id";
@@ -33,6 +55,7 @@ export function VehicleManualApp() {
   const [categories, setCategories] = useState<MaintenanceCategory[]>([]);
   const [logs, setLogs] = useState<MaintenanceLog[]>([]);
   const [repairs, setRepairs] = useState<GarageRepair[]>([]);
+  const [documents, setDocuments] = useState<VehicleDocument[]>([]);
 
   const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -45,6 +68,13 @@ export function VehicleManualApp() {
     "categories" | "garage"
   >("categories");
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isDocumentsOpen, setIsDocumentsOpen] = useState(false);
+  const [isSpecsOpen, setIsSpecsOpen] = useState(false);
+  const [isExpenseOpen, setIsExpenseOpen] = useState(false);
+  const [receiptPreview, setReceiptPreview] = useState<{
+    url: string;
+    title?: string;
+  } | null>(null);
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -54,14 +84,16 @@ export function VehicleManualApp() {
   }, []);
 
   const loadVehicleDetails = useCallback(async (vehicleId: string) => {
-    const [cats, logList, repairList] = await Promise.all([
+    const [cats, logList, repairList, docList] = await Promise.all([
       repository.listCategories(vehicleId),
       repository.listLogs(vehicleId),
       repository.listGarageRepairs(vehicleId),
+      repository.listDocuments(vehicleId),
     ]);
     setCategories(cats);
     setLogs(logList);
     setRepairs(repairList);
+    setDocuments(docList);
   }, []);
 
   const loadAll = useCallback(
@@ -76,6 +108,7 @@ export function VehicleManualApp() {
           setCategories([]);
           setLogs([]);
           setRepairs([]);
+          setDocuments([]);
           return;
         }
 
@@ -116,6 +149,7 @@ export function VehicleManualApp() {
           setCategories([]);
           setLogs([]);
           setRepairs([]);
+          setDocuments([]);
           return;
         }
 
@@ -130,15 +164,17 @@ export function VehicleManualApp() {
           window.localStorage.setItem(LAST_VEHICLE_KEY, found.id);
         }
 
-        const [cats, logList, repairList] = await Promise.all([
+        const [cats, logList, repairList, docList] = await Promise.all([
           repository.listCategories(found.id),
           repository.listLogs(found.id),
           repository.listGarageRepairs(found.id),
+          repository.listDocuments(found.id),
         ]);
         if (cancelled) return;
         setCategories(cats);
         setLogs(logList);
         setRepairs(repairList);
+        setDocuments(docList);
       } catch (err) {
         if (!cancelled) {
           setErrorMessage(
@@ -170,14 +206,24 @@ export function VehicleManualApp() {
     [repairs]
   );
 
+  const urgentDocuments = useMemo(() => {
+    return documents
+      .map((doc) => ({
+        doc,
+        ...getDateDueStatus(doc.expiry_date, doc.alert_before_days),
+      }))
+      .filter((item) => item.status === "overdue" || item.status === "warning")
+      .sort((a, b) => (a.remainingDays ?? 0) - (b.remainingDays ?? 0));
+  }, [documents]);
+
   const { overdueCount, warningCount } = useMemo(() => {
     if (!activeVehicle) return { overdueCount: 0, warningCount: 0 };
     let overdue = 0;
     let warning = 0;
 
     for (const c of categories) {
-      const { status } = getDueStatus(
-        c.next_due_mileage,
+      const { status } = getCombinedMaintenanceStatus(
+        c,
         activeVehicle.current_mileage,
         activeVehicle.alert_before_km
       );
@@ -279,6 +325,11 @@ export function VehicleManualApp() {
         err instanceof Error ? err.message : "บันทึกข้อมูลรถไม่สำเร็จ"
       );
     }
+  }
+
+  async function handleSaveSpecs(specs: VehicleSpecs) {
+    if (!activeVehicle) return;
+    await handleUpdateVehicle(activeVehicle.id, { specs });
   }
 
   async function handleUploadProfilePhoto(file: File) {
@@ -388,7 +439,11 @@ export function VehicleManualApp() {
   ) {
     try {
       setErrorMessage(null);
-      const updated = await repository.updateGarageRepair(id, input);
+      const updated = await repository.updateGarageRepair(
+        id,
+        input,
+        activeVehicle?.id
+      );
       setRepairs((prev) =>
         prev.map((r) => (r.id === updated.id ? updated : r))
       );
@@ -413,6 +468,57 @@ export function VehicleManualApp() {
     }
   }
 
+  async function handleCreateDocument(input: CreateDocumentInput) {
+    try {
+      setErrorMessage(null);
+      const created = await repository.createDocument(input);
+      setDocuments((prev) =>
+        [...prev, created].sort((a, b) =>
+          a.expiry_date.localeCompare(b.expiry_date)
+        )
+      );
+      showToast(`บันทึก “${created.title}” เรียบร้อยแล้ว`);
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : "บันทึกเอกสารไม่สำเร็จ"
+      );
+    }
+  }
+
+  async function handleUpdateDocument(id: string, input: UpdateDocumentInput) {
+    try {
+      setErrorMessage(null);
+      const updated = await repository.updateDocument(
+        id,
+        input,
+        activeVehicle?.id
+      );
+      setDocuments((prev) =>
+        prev
+          .map((d) => (d.id === updated.id ? updated : d))
+          .sort((a, b) => a.expiry_date.localeCompare(b.expiry_date))
+      );
+      showToast(`อัปเดต “${updated.title}” แล้ว`);
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : "อัปเดตเอกสารไม่สำเร็จ"
+      );
+    }
+  }
+
+  async function handleDeleteDocument(id: string) {
+    try {
+      setErrorMessage(null);
+      await repository.deleteDocument(id);
+      setDocuments((prev) => prev.filter((d) => d.id !== id));
+      showToast("ลบเอกสารเรียบร้อยแล้ว");
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : "ลบเอกสารไม่สำเร็จ"
+      );
+    }
+  }
+
   function openMaintenanceModal(tab: "categories" | "garage" = "categories") {
     setMaintenanceInitialTab(tab);
     setIsMaintenanceOpen(true);
@@ -420,7 +526,7 @@ export function VehicleManualApp() {
 
   return (
     <div className="min-h-screen bg-[#fffaf5] pb-12">
-      {/* แถบเมนูด้านบนตามแบบร่าง */}
+      {/* แถบเมนูด้านบน */}
       <TopNavBar
         activeVehicle={activeVehicle}
         vehicleCount={vehicles.length}
@@ -432,7 +538,7 @@ export function VehicleManualApp() {
       />
 
       {/* เนื้อหาหลัก */}
-      <main className="mx-auto max-w-2xl space-y-5 px-3 pt-4 sm:px-4">
+      <main className="mx-auto max-w-2xl space-y-4 px-3 pt-4 sm:px-4">
         {errorMessage && (
           <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-700">
             {errorMessage}
@@ -470,6 +576,98 @@ export function VehicleManualApp() {
               warningCount={warningCount}
               onUploadPhoto={handleUploadProfilePhoto}
             />
+
+            {/* เมนูทางลัด: เอกสารรถ / สเปกรถ / ค่าใช้จ่าย */}
+            <section
+              aria-label="เมนูลัดดูแลรถ"
+              className="grid grid-cols-3 gap-2"
+            >
+              <button
+                type="button"
+                onClick={() => setIsDocumentsOpen(true)}
+                className="relative flex flex-col items-center justify-center gap-1 rounded-2xl border border-orange-200/80 bg-white px-2 py-3 text-slate-800 shadow-xs transition hover:border-orange-400 hover:bg-orange-50/50 active:scale-[0.98]"
+              >
+                <FileText className="h-5 w-5 text-orange-500" />
+                <span className="text-xs font-bold">ภาษี / พ.ร.บ.</span>
+                {urgentDocuments.length > 0 && (
+                  <span className="absolute right-2 top-2 flex h-5 min-w-5 items-center justify-center rounded-full bg-rose-500 px-1 text-[10px] font-bold text-white">
+                    {urgentDocuments.length}
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setIsSpecsOpen(true)}
+                className="flex flex-col items-center justify-center gap-1 rounded-2xl border border-orange-200/80 bg-white px-2 py-3 text-slate-800 shadow-xs transition hover:border-orange-400 hover:bg-orange-50/50 active:scale-[0.98]"
+              >
+                <ClipboardList className="h-5 w-5 text-orange-500" />
+                <span className="text-xs font-bold">สเปกรถ</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setIsExpenseOpen(true)}
+                className="flex flex-col items-center justify-center gap-1 rounded-2xl border border-orange-200/80 bg-white px-2 py-3 text-slate-800 shadow-xs transition hover:border-orange-400 hover:bg-orange-50/50 active:scale-[0.98]"
+              >
+                <BarChart3 className="h-5 w-5 text-orange-500" />
+                <span className="text-xs font-bold">ค่าใช้จ่าย</span>
+              </button>
+            </section>
+
+            {/* แถบแจ้งเตือนเอกสารใกล้หมดอายุ / หมดอายุแล้ว */}
+            {urgentDocuments.length > 0 && (
+              <section
+                aria-label="แจ้งเตือนเอกสารรถ"
+                className="rounded-2xl border border-rose-200 bg-rose-50/60 p-3.5"
+              >
+                <div className="mb-2 flex items-center justify-between">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-rose-700">
+                    <AlertTriangle className="h-4 w-4" />
+                    เอกสารใกล้หมดอายุ / หมดอายุแล้ว
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setIsDocumentsOpen(true)}
+                    className="text-xs font-bold text-orange-600 hover:underline"
+                  >
+                    จัดการทั้งหมด
+                  </button>
+                </div>
+                <div className="space-y-1.5">
+                  {urgentDocuments.map(({ doc, status, remainingDays }) => (
+                    <button
+                      key={doc.id}
+                      type="button"
+                      onClick={() => setIsDocumentsOpen(true)}
+                      className="flex w-full items-center justify-between gap-2 rounded-xl bg-white px-3 py-2 text-left text-xs shadow-2xs transition hover:bg-orange-50/60"
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate font-bold text-slate-900">
+                          {doc.title}
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                          หมดอายุ {formatThaiMediumDate(doc.expiry_date)}
+                        </div>
+                      </div>
+                      <span
+                        className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                          status === "overdue"
+                            ? "bg-rose-100 text-rose-700"
+                            : "bg-orange-100 text-orange-800"
+                        }`}
+                      >
+                        {remainingDays !== null && remainingDays <= 0
+                          ? `หมดอายุ ${formatNumber(Math.abs(remainingDays))} วัน`
+                          : remainingDays !== null
+                            ? `อีก ${formatNumber(remainingDays)} วัน`
+                            : "-"}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
 
             <MaintenanceList
               vehicle={activeVehicle}
@@ -529,6 +727,41 @@ export function VehicleManualApp() {
           onCreateRepair={handleCreateRepair}
           onUpdateRepair={handleUpdateRepair}
           onDeleteRepair={handleDeleteRepair}
+          onPreviewReceipt={(url, title) => setReceiptPreview({ url, title })}
+        />
+      )}
+
+      {activeVehicle && isDocumentsOpen && (
+        <DocumentsModal
+          key={activeVehicle.id}
+          vehicle={activeVehicle}
+          documents={documents}
+          onClose={() => setIsDocumentsOpen(false)}
+          onCreateDocument={handleCreateDocument}
+          onUpdateDocument={handleUpdateDocument}
+          onDeleteDocument={handleDeleteDocument}
+          onPreviewReceipt={(url, title) => setReceiptPreview({ url, title })}
+        />
+      )}
+
+      {activeVehicle && isSpecsOpen && (
+        <VehicleSpecsModal
+          key={`${activeVehicle.id}-${activeVehicle.updated_at}`}
+          vehicle={activeVehicle}
+          onClose={() => setIsSpecsOpen(false)}
+          onSaveSpecs={handleSaveSpecs}
+        />
+      )}
+
+      {activeVehicle && isExpenseOpen && (
+        <ExpenseTimelineModal
+          key={activeVehicle.id}
+          vehicle={activeVehicle}
+          logs={logs}
+          repairs={repairs}
+          documents={documents}
+          onClose={() => setIsExpenseOpen(false)}
+          onPreviewReceipt={(url, title) => setReceiptPreview({ url, title })}
         />
       )}
 
@@ -539,6 +772,14 @@ export function VehicleManualApp() {
           onClose={() => setIsSettingsOpen(false)}
           onUpdateVehicle={handleUpdateVehicle}
           onDeleteVehicle={handleDeleteVehicle}
+        />
+      )}
+
+      {receiptPreview && (
+        <ReceiptPreviewModal
+          url={receiptPreview.url}
+          title={receiptPreview.title}
+          onClose={() => setReceiptPreview(null)}
         />
       )}
     </div>

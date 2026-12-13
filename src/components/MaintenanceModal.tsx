@@ -2,9 +2,11 @@
 
 import { useState, type FormEvent } from "react";
 import {
+  Camera,
   CheckCircle2,
   ClipboardCheck,
   History,
+  Image as ImageIcon,
   Pencil,
   Plus,
   Store,
@@ -13,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 import {
+  addMonthsToIsoDate,
   formatCurrency,
   formatNumber,
   formatThaiMediumDate,
@@ -45,6 +48,7 @@ interface MaintenanceModalProps {
   onCreateRepair: (input: CreateGarageRepairInput) => Promise<void>;
   onUpdateRepair: (id: string, input: UpdateGarageRepairInput) => Promise<void>;
   onDeleteRepair: (id: string) => Promise<void>;
+  onPreviewReceipt: (url: string, title?: string) => void;
 }
 
 export function MaintenanceModal({
@@ -62,6 +66,7 @@ export function MaintenanceModal({
   onCreateRepair,
   onUpdateRepair,
   onDeleteRepair,
+  onPreviewReceipt,
 }: MaintenanceModalProps) {
   const [activeTab, setActiveTab] = useState<"categories" | "garage">(initialTab);
 
@@ -69,6 +74,7 @@ export function MaintenanceModal({
   const [editingCatId, setEditingCatId] = useState<string | null>(null);
   const [catName, setCatName] = useState("");
   const [catInterval, setCatInterval] = useState("1500");
+  const [catIntervalMonths, setCatIntervalMonths] = useState("");
   const [catLastDate, setCatLastDate] = useState("");
   const [catLastMileage, setCatLastMileage] = useState("");
   const [catSaving, setCatSaving] = useState(false);
@@ -79,6 +85,7 @@ export function MaintenanceModal({
   const [serviceMileage, setServiceMileage] = useState(String(vehicle.current_mileage));
   const [serviceCost, setServiceCost] = useState("");
   const [serviceNote, setServiceNote] = useState("");
+  const [serviceReceiptFile, setServiceReceiptFile] = useState<File | null>(null);
 
   // ---------- Garage Repair Form state ----------
   const [editingRepairId, setEditingRepairId] = useState<string | null>(null);
@@ -88,6 +95,9 @@ export function MaintenanceModal({
   const [repairDesc, setRepairDesc] = useState("");
   const [repairCost, setRepairCost] = useState("");
   const [recheckInKm, setRecheckInKm] = useState("");
+  const [repairReceiptFile, setRepairReceiptFile] = useState<File | null>(null);
+  const [repairExistingReceipt, setRepairExistingReceipt] = useState<string | null>(null);
+  const [removeRepairReceipt, setRemoveRepairReceipt] = useState(false);
   const [repairSaving, setRepairSaving] = useState(false);
 
   // -------------------- Category Handlers --------------------
@@ -96,6 +106,7 @@ export function MaintenanceModal({
     setEditingCatId(null);
     setCatName("");
     setCatInterval("1500");
+    setCatIntervalMonths("");
     setCatLastDate("");
     setCatLastMileage("");
   }
@@ -104,6 +115,9 @@ export function MaintenanceModal({
     setEditingCatId(cat.id);
     setCatName(cat.name);
     setCatInterval(String(cat.interval_km));
+    setCatIntervalMonths(
+      cat.interval_months !== null ? String(cat.interval_months) : ""
+    );
     setCatLastDate(cat.last_done_date ?? "");
     setCatLastMileage(
       cat.last_done_mileage !== null ? String(cat.last_done_mileage) : ""
@@ -115,6 +129,10 @@ export function MaintenanceModal({
     const interval = Number(catInterval);
     if (!catName.trim() || Number.isNaN(interval) || interval <= 0) return;
 
+    const monthsVal =
+      catIntervalMonths.trim() !== "" && Number(catIntervalMonths) > 0
+        ? Math.round(Number(catIntervalMonths))
+        : null;
     const lastMileageVal =
       catLastMileage.trim() !== "" ? Number(catLastMileage) : null;
     const lastDateVal = catLastDate.trim() !== "" ? catLastDate : null;
@@ -123,21 +141,29 @@ export function MaintenanceModal({
       setCatSaving(true);
       if (editingCatId) {
         const nextDue =
-          lastMileageVal !== null ? Math.round(lastMileageVal) + Math.round(interval) : null;
+          lastMileageVal !== null
+            ? Math.round(lastMileageVal) + Math.round(interval)
+            : null;
+        const nextDueDate = addMonthsToIsoDate(lastDateVal, monthsVal);
         await onUpdateCategory(editingCatId, {
           name: catName.trim(),
           interval_km: Math.round(interval),
+          interval_months: monthsVal,
           last_done_date: lastDateVal,
-          last_done_mileage: lastMileageVal !== null ? Math.round(lastMileageVal) : null,
+          last_done_mileage:
+            lastMileageVal !== null ? Math.round(lastMileageVal) : null,
           next_due_mileage: nextDue,
+          next_due_date: nextDueDate,
         });
       } else {
         await onCreateCategory({
           vehicle_id: vehicle.id,
           name: catName.trim(),
           interval_km: Math.round(interval),
+          interval_months: monthsVal,
           last_done_date: lastDateVal,
-          last_done_mileage: lastMileageVal !== null ? Math.round(lastMileageVal) : null,
+          last_done_mileage:
+            lastMileageVal !== null ? Math.round(lastMileageVal) : null,
         });
       }
       resetCategoryForm();
@@ -167,10 +193,12 @@ export function MaintenanceModal({
         mileage: Math.round(mileageVal),
         cost: serviceCost.trim() !== "" ? Number(serviceCost) : null,
         note: serviceNote.trim() || null,
+        receipt_file: serviceReceiptFile,
       });
       setRecordingCat(null);
       setServiceCost("");
       setServiceNote("");
+      setServiceReceiptFile(null);
     } finally {
       setCatSaving(false);
     }
@@ -186,6 +214,9 @@ export function MaintenanceModal({
     setRepairDesc("");
     setRepairCost("");
     setRecheckInKm("");
+    setRepairReceiptFile(null);
+    setRepairExistingReceipt(null);
+    setRemoveRepairReceipt(false);
   }
 
   function startEditRepair(r: GarageRepair) {
@@ -196,6 +227,9 @@ export function MaintenanceModal({
     setRepairDesc(r.description);
     setRepairCost(String(r.cost));
     setRecheckInKm(r.recheck_in_km !== null ? String(r.recheck_in_km) : "");
+    setRepairReceiptFile(null);
+    setRepairExistingReceipt(r.receipt_url);
+    setRemoveRepairReceipt(false);
   }
 
   async function handleRepairSubmit(e: FormEvent) {
@@ -218,6 +252,10 @@ export function MaintenanceModal({
           description: repairDesc.trim(),
           cost: costVal,
           recheck_in_km: recheckVal,
+          receipt_file: repairReceiptFile,
+          ...(removeRepairReceipt && !repairReceiptFile
+            ? { receipt_url: null }
+            : {}),
         });
       } else {
         await onCreateRepair({
@@ -228,6 +266,7 @@ export function MaintenanceModal({
           description: repairDesc.trim(),
           cost: costVal,
           recheck_in_km: recheckVal,
+          receipt_file: repairReceiptFile,
         });
       }
       resetRepairForm();
@@ -267,7 +306,7 @@ export function MaintenanceModal({
               ซ่อมบำรุง • {vehicle.name}
             </h2>
             <p className="text-xs text-slate-500">
-              จัดการหมวดหมู่ตามระยะ และบันทึกการซ่อมที่อู่ตามอาการรถ
+              จัดการหมวดหมู่ตามระยะ/เวลา และบันทึกการซ่อมที่อู่พร้อมรูปใบเสร็จ
             </p>
           </div>
           <button
@@ -333,20 +372,21 @@ export function MaintenanceModal({
                   )}
                 </div>
 
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                  <label className="block sm:col-span-2">
-                    <span className="text-xs font-semibold text-slate-700">
-                      ชื่อหมวดหมู่ซ่อม *
-                    </span>
-                    <input
-                      type="text"
-                      required
-                      placeholder="เช่น ถ่ายน้ำมันเครื่อง, ตั้งโซ่, ผ้าเบรก"
-                      value={catName}
-                      onChange={(e) => setCatName(e.target.value)}
-                      className="mt-1 h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900 focus:border-orange-500 focus:outline-none"
-                    />
-                  </label>
+                <label className="block">
+                  <span className="text-xs font-semibold text-slate-700">
+                    ชื่อหมวดหมู่ซ่อม *
+                  </span>
+                  <input
+                    type="text"
+                    required
+                    placeholder="เช่น ถ่ายน้ำมันเครื่อง, ตั้งโซ่, ผ้าเบรก"
+                    value={catName}
+                    onChange={(e) => setCatName(e.target.value)}
+                    className="mt-1 h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900 focus:border-orange-500 focus:outline-none"
+                  />
+                </label>
+
+                <div className="grid grid-cols-2 gap-2.5">
                   <label className="block">
                     <span className="text-xs font-semibold text-slate-700">
                       ทุกๆ (กม.) *
@@ -359,6 +399,24 @@ export function MaintenanceModal({
                       placeholder="1500"
                       value={catInterval}
                       onChange={(e) => setCatInterval(e.target.value)}
+                      className="mt-1 h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-900 focus:border-orange-500 focus:outline-none"
+                    />
+                  </label>
+
+                  <label className="block">
+                    <span className="text-xs font-semibold text-slate-700">
+                      หรือทุกๆ (เดือน){" "}
+                      <span className="font-normal text-slate-400">
+                        (ไม่บังคับ)
+                      </span>
+                    </span>
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      min={1}
+                      placeholder="เช่น 6"
+                      value={catIntervalMonths}
+                      onChange={(e) => setCatIntervalMonths(e.target.value)}
                       className="mt-1 h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-900 focus:border-orange-500 focus:outline-none"
                     />
                   </label>
@@ -474,6 +532,22 @@ export function MaintenanceModal({
                     onChange={(e) => setServiceNote(e.target.value)}
                     className="h-9 w-full rounded-lg border border-emerald-300 bg-white px-2.5 text-xs"
                   />
+                  <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-dashed border-emerald-300 bg-white px-2.5 py-2 text-xs text-emerald-800 hover:bg-emerald-50">
+                    <Camera className="h-4 w-4 shrink-0" />
+                    <span className="truncate">
+                      {serviceReceiptFile
+                        ? `แนบรูปแล้ว: ${serviceReceiptFile.name}`
+                        : "แนบรูปใบเสร็จ / อะไหล่ (ไม่บังคับ)"}
+                    </span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={(e) =>
+                        setServiceReceiptFile(e.target.files?.[0] ?? null)
+                      }
+                      className="hidden"
+                    />
+                  </label>
                   <button
                     type="submit"
                     disabled={catSaving}
@@ -513,6 +587,15 @@ export function MaintenanceModal({
                             <strong className="text-slate-700">
                               {formatNumber(cat.interval_km)} กม.
                             </strong>
+                            {cat.interval_months && (
+                              <span>
+                                {" "}
+                                หรือ{" "}
+                                <strong className="text-orange-600">
+                                  {cat.interval_months} เดือน
+                                </strong>
+                              </span>
+                            )}
                             {cat.next_due_mileage !== null && (
                               <span>
                                 {" "}
@@ -531,6 +614,7 @@ export function MaintenanceModal({
                               setServiceMileage(String(vehicle.current_mileage));
                               setServiceCost("");
                               setServiceNote("");
+                              setServiceReceiptFile(null);
                             }}
                             title="บันทึกทำแล้ว"
                             className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-100"
@@ -595,6 +679,21 @@ export function MaintenanceModal({
                             <div className="mt-0.5 text-[11px] text-slate-500">
                               {log.note}
                             </div>
+                          )}
+                          {log.receipt_url && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onPreviewReceipt(
+                                  log.receipt_url!,
+                                  `${log.category_name} (${formatThaiMediumDate(log.service_date)})`
+                                )
+                              }
+                              className="mt-1 inline-flex items-center gap-1 rounded-md bg-orange-100/70 px-2 py-0.5 text-[11px] font-semibold text-orange-700 hover:bg-orange-100"
+                            >
+                              <ImageIcon className="h-3 w-3" />
+                              ดูรูปใบเสร็จ
+                            </button>
                           )}
                         </div>
                         <button
@@ -695,7 +794,7 @@ export function MaintenanceModal({
                   />
                 </label>
 
-                {/* 3.1.2 ค่าซ่อมบำรุง & 3.1.3 ตรวจเช็คอีกครั้งในอีก ... กม. (ไม่บังคับ) */}
+                {/* 3.1.2 ค่าซ่อมบำรุง & 3.1.3 ตรวจเช็คอีกครั้งในอีก ... กม. */}
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                   <label className="block">
                     <span className="text-xs font-semibold text-slate-700">
@@ -731,6 +830,39 @@ export function MaintenanceModal({
                       className="mt-1 h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900 focus:border-orange-500 focus:outline-none"
                     />
                   </label>
+                </div>
+
+                {/* แนบรูปใบเสร็จ / อะไหล่ */}
+                <div className="space-y-1">
+                  <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-dashed border-orange-300 bg-white px-3 py-2.5 text-xs font-medium text-orange-700 hover:bg-orange-50">
+                    <Camera className="h-4 w-4 shrink-0" />
+                    <span className="truncate">
+                      {repairReceiptFile
+                        ? `เลือกรูปใหม่แล้ว: ${repairReceiptFile.name}`
+                        : repairExistingReceipt && !removeRepairReceipt
+                          ? "เปลี่ยนรูปใบเสร็จ / อะไหล่"
+                          : "แนบรูปใบเสร็จ / อะไหล่ (ไม่บังคับ)"}
+                    </span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={(e) => {
+                        setRepairReceiptFile(e.target.files?.[0] ?? null);
+                        setRemoveRepairReceipt(false);
+                      }}
+                      className="hidden"
+                    />
+                  </label>
+                  {repairExistingReceipt && !repairReceiptFile && (
+                    <label className="flex items-center gap-2 text-xs text-rose-600">
+                      <input
+                        type="checkbox"
+                        checked={removeRepairReceipt}
+                        onChange={(e) => setRemoveRepairReceipt(e.target.checked)}
+                      />
+                      ลบรูปใบเสร็จเดิม
+                    </label>
+                  )}
                 </div>
 
                 {previewRecheckDue !== null && (
@@ -815,6 +947,22 @@ export function MaintenanceModal({
                                 </>
                               )}
                             </div>
+
+                            {r.receipt_url && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onPreviewReceipt(
+                                    r.receipt_url!,
+                                    `ใบเสร็จ ${r.garage_name} (${formatThaiMediumDate(r.service_date)})`
+                                  )
+                                }
+                                className="mt-2 inline-flex items-center gap-1 rounded-lg bg-orange-100/80 px-2.5 py-1 text-xs font-semibold text-orange-700 hover:bg-orange-100"
+                              >
+                                <ImageIcon className="h-3.5 w-3.5" />
+                                ดูรูปใบเสร็จ
+                              </button>
+                            )}
                           </div>
 
                           <div className="flex shrink-0 items-center gap-1">

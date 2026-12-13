@@ -4,14 +4,18 @@ import { useState, type FormEvent } from "react";
 import {
   AlertTriangle,
   CalendarClock,
+  Camera,
   CheckCircle2,
   ClipboardCheck,
+  Clock,
   Plus,
   Wrench,
 } from "lucide-react";
 import {
+  addMonthsToIsoDate,
   formatNumber,
   formatThaiShortDate,
+  getCombinedMaintenanceStatus,
   getDueStatus,
   getProgressPercent,
   getTodayIsoDate,
@@ -53,16 +57,17 @@ export function MaintenanceList({
   const [recordMileage, setRecordMileage] = useState<string>("");
   const [recordCost, setRecordCost] = useState<string>("");
   const [recordNote, setRecordNote] = useState<string>("");
+  const [recordReceiptFile, setRecordReceiptFile] = useState<File | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   const sortedCategories = [...categories].sort((a, b) => {
-    const sa = getDueStatus(
-      a.next_due_mileage,
+    const sa = getCombinedMaintenanceStatus(
+      a,
       vehicle.current_mileage,
       vehicle.alert_before_km
     );
-    const sb = getDueStatus(
-      b.next_due_mileage,
+    const sb = getCombinedMaintenanceStatus(
+      b,
       vehicle.current_mileage,
       vehicle.alert_before_km
     );
@@ -82,6 +87,7 @@ export function MaintenanceList({
     setRecordMileage(String(vehicle.current_mileage));
     setRecordCost("");
     setRecordNote("");
+    setRecordReceiptFile(null);
   }
 
   async function handleQuickRecordSubmit(
@@ -100,8 +106,10 @@ export function MaintenanceList({
         mileage: Math.round(mileage),
         cost: recordCost.trim() !== "" ? Number(recordCost) : null,
         note: recordNote.trim() || null,
+        receipt_file: recordReceiptFile,
       });
       setQuickRecordId(null);
+      setRecordReceiptFile(null);
     } finally {
       setSubmitting(false);
     }
@@ -121,7 +129,7 @@ export function MaintenanceList({
         </button>
       </div>
 
-      {/* รายการซ่อมบำรุงตามรอบระยะ */}
+      {/* รายการซ่อมบำรุงตามรอบระยะ (กม. หรือ เดือน) */}
       {sortedCategories.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-orange-200 bg-white px-4 py-10 text-center">
           <Wrench className="mx-auto h-9 w-9 text-orange-300" />
@@ -129,7 +137,7 @@ export function MaintenanceList({
             ยังไม่มีรายการซ่อมบำรุงสำหรับรถคันนี้
           </p>
           <p className="mt-1 text-xs text-slate-500">
-            กดปุ่ม “ซ่อมบำรุง” เพื่อเพิ่มหมวดหมู่ เช่น ถ่ายน้ำมันเครื่อง ทุกๆ 1,500 กม.
+            กดปุ่ม “ซ่อมบำรุง” เพื่อเพิ่มหมวดหมู่ เช่น ถ่ายน้ำมันเครื่อง ทุกๆ 1,500 กม. หรือ 6 เดือน
           </p>
           <button
             type="button"
@@ -143,16 +151,20 @@ export function MaintenanceList({
       ) : (
         <div className="space-y-3">
           {sortedCategories.map((cat) => {
-            const { status, remainingKm } = getDueStatus(
-              cat.next_due_mileage,
-              vehicle.current_mileage,
-              vehicle.alert_before_km
-            );
+            const { status, remainingKm, remainingDays, dueBy } =
+              getCombinedMaintenanceStatus(
+                cat,
+                vehicle.current_mileage,
+                vehicle.alert_before_km
+              );
             const progress = getProgressPercent(
               cat.last_done_mileage,
               cat.interval_km,
               vehicle.current_mileage
             );
+            const effectiveNextDate =
+              cat.next_due_date ??
+              addMonthsToIsoDate(cat.last_done_date, cat.interval_months);
 
             const borderClass =
               status === "overdue"
@@ -178,6 +190,24 @@ export function MaintenanceList({
                   : "bg-emerald-500";
 
             const isQuickOpen = quickRecordId === cat.id;
+
+            let badgeText = "รอบันทึก";
+            if (dueBy === "time" && remainingDays !== null) {
+              badgeText =
+                remainingDays <= 0
+                  ? `ครบเวลา (เลย ${formatNumber(Math.abs(remainingDays))} วัน)`
+                  : `อีก ${formatNumber(remainingDays)} วัน`;
+            } else if (remainingKm !== null) {
+              badgeText =
+                remainingKm <= 0
+                  ? `เลย ${formatNumber(Math.abs(remainingKm))} กม.`
+                  : `อีก ${formatNumber(remainingKm)} กม.`;
+            }
+
+            const previewNextDate = addMonthsToIsoDate(
+              recordDate,
+              cat.interval_months
+            );
 
             return (
               <div
@@ -205,24 +235,51 @@ export function MaintenanceList({
                             <strong className="font-semibold text-orange-600">
                               {formatNumber(cat.next_due_mileage)}
                             </strong>
+                            {effectiveNextDate && (
+                              <span className="ml-1 text-xs text-slate-500">
+                                หรือ{" "}
+                                <strong className="font-semibold text-slate-700">
+                                  {formatThaiShortDate(effectiveNextDate)}
+                                </strong>
+                              </span>
+                            )}
                           </span>
                         </div>
-                        <div className="text-xs text-slate-500">
-                          ไมล์ {formatNumber(cat.last_done_mileage)}{" "}
-                          <span className="font-medium text-slate-700">
-                            (+{formatNumber(cat.interval_km)})
+                        <div className="flex flex-wrap items-center gap-x-2 text-xs text-slate-500">
+                          <span>
+                            ไมล์ {formatNumber(cat.last_done_mileage)}{" "}
+                            <span className="font-medium text-slate-700">
+                              (+{formatNumber(cat.interval_km)} กม.
+                              {cat.interval_months
+                                ? ` / ${cat.interval_months} เดือน`
+                                : ""}
+                              )
+                            </span>
                           </span>
+                          {effectiveNextDate &&
+                            remainingDays !== null &&
+                            dueBy !== "time" && (
+                              <span className="inline-flex items-center gap-0.5 text-[11px] text-slate-500">
+                                <Clock className="h-3 w-3 text-orange-400" />
+                                {remainingDays <= 0
+                                  ? `เลยเวลา ${Math.abs(remainingDays)} วัน`
+                                  : `เหลือ ${remainingDays} วัน`}
+                              </span>
+                            )}
                         </div>
                       </div>
                     ) : (
                       <p className="mt-1 text-xs text-slate-500">
-                        ทุกระยะ {formatNumber(cat.interval_km)} กม. •
-                        ยังไม่เคยบันทึกครั้งล่าสุด
+                        ทุกระยะ {formatNumber(cat.interval_km)} กม.
+                        {cat.interval_months
+                          ? ` หรือ ${cat.interval_months} เดือน`
+                          : ""}{" "}
+                        • ยังไม่เคยบันทึกครั้งล่าสุด
                       </p>
                     )}
                   </div>
 
-                  {/* ป้ายสถานะ อีก ... กม. */}
+                  {/* ป้ายสถานะ อีก ... กม. / วัน */}
                   <div className="flex shrink-0 flex-col items-end gap-2">
                     <span
                       className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-bold ${badgeClass}`}
@@ -230,11 +287,7 @@ export function MaintenanceList({
                       {status === "overdue" && (
                         <AlertTriangle className="h-3.5 w-3.5" />
                       )}
-                      {status === "overdue" && remainingKm !== null
-                        ? `เลย ${formatNumber(Math.abs(remainingKm))} กม.`
-                        : remainingKm !== null
-                          ? `อีก ${formatNumber(remainingKm)} กม.`
-                          : "รอบันทึก"}
+                      {badgeText}
                     </span>
 
                     <button
@@ -254,7 +307,13 @@ export function MaintenanceList({
                     <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200/80">
                       <div
                         className={`h-full rounded-full transition-all duration-300 ${barClass}`}
-                        style={{ width: `${progress}%` }}
+                        style={{
+                          width: `${
+                            dueBy === "time" && status === "overdue"
+                              ? 100
+                              : progress
+                          }%`,
+                        }}
                       />
                     </div>
                   </div>
@@ -267,7 +326,8 @@ export function MaintenanceList({
                     className="mt-3 space-y-2.5 rounded-xl border border-orange-200 bg-white p-3"
                   >
                     <div className="text-xs font-bold text-slate-700">
-                      บันทึกการทำ “{cat.name}” (รอบถัดไป +{formatNumber(cat.interval_km)} กม.)
+                      บันทึกการทำ “{cat.name}” (+{formatNumber(cat.interval_km)}{" "}
+                      กม.{cat.interval_months ? ` / ${cat.interval_months} เดือน` : ""})
                     </div>
                     <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                       <label className="block">
@@ -319,7 +379,23 @@ export function MaintenanceList({
                       onChange={(e) => setRecordNote(e.target.value)}
                       className="h-9 w-full rounded-lg border border-slate-300 px-2.5 text-xs text-slate-900 focus:border-orange-500 focus:outline-none"
                     />
-                    <div className="flex items-center justify-between pt-0.5">
+                    <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-dashed border-orange-200 bg-orange-50/40 px-2.5 py-2 text-xs text-orange-700 hover:bg-orange-50">
+                      <Camera className="h-4 w-4 shrink-0" />
+                      <span className="truncate">
+                        {recordReceiptFile
+                          ? `แนบรูปแล้ว: ${recordReceiptFile.name}`
+                          : "แนบรูปใบเสร็จ / ขวดน้ำมัน / อะไหล่ (ไม่บังคับ)"}
+                      </span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={(e) =>
+                          setRecordReceiptFile(e.target.files?.[0] ?? null)
+                        }
+                        className="hidden"
+                      />
+                    </label>
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
                       <span className="text-[11px] text-slate-500">
                         รอบถัดไป:{" "}
                         <strong className="text-orange-600">
@@ -330,6 +406,15 @@ export function MaintenanceList({
                             : "-"}{" "}
                           กม.
                         </strong>
+                        {previewNextDate && (
+                          <span>
+                            {" "}
+                            หรือ{" "}
+                            <strong className="text-slate-700">
+                              {formatThaiShortDate(previewNextDate)}
+                            </strong>
+                          </span>
+                        )}
                       </span>
                       <div className="flex gap-1.5">
                         <button
@@ -356,7 +441,7 @@ export function MaintenanceList({
         </div>
       )}
 
-      {/* นัดตรวจเช็คจากการซ่อมที่อู่ (กรณีกรอกข้อ 3.1.3 ตรวจเช็คอีกครั้งในอีก ... กม.) */}
+      {/* นัดตรวจเช็คจากการซ่อมที่อู่ */}
       {pendingRechecks.length > 0 && (
         <div className="pt-2">
           <div className="mb-2 flex items-center justify-between px-1">
